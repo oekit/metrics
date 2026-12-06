@@ -1,0 +1,70 @@
+# metrics API 生命周期清单
+#
+# 双面设计（口径与 pkg / logx 的 api-lifecycle.yaml 同源，但独立成册）：
+# 本文件既是「声明面」（每个生产包的稳定性分级 + 定级理由，供消费方与 AI
+# 对齐），也是「可执行面」（由 matrix-tools 的门禁脚本逐条校验，违反即红）。
+#
+#   1. 清单里登记的每个包，其**包注释标记**必须与本清单的 level 一致——
+#      「文档里写了但代码里没改」的漂移在门禁处变红；
+#   2. 清单必须覆盖**全部生产包**（新增包不登记 = 门禁报「未登记」）；
+#   3. Deprecated 条目必须给 replacement（完整符号路径），且该符号必须真实
+#      存在——替代指向指到不存在的符号等于没有迁移路径。
+#
+# 为什么清单住本仓、门禁住 matrix-tools：判定逻辑放治理仓（matrix-tools），
+# 本仓只留声明面（清单 + 包注释标记 + docs/api-compat.md），消费方依赖图
+# 不受影响。这是 oekit/oekit 的 BOM 门禁同一套范式：
+# 「判据脚本住在治理仓，本仓只有产物」。
+#
+# 分级判定规则（什么算 breaking，全文见 docs/api-compat.md）：
+#
+#   breaking = 改已有导出符号的签名 / 改可观测语义 / 改默认值 / 删导出符号。
+#   - Experimental：可随时改、删、拆，不承诺任何兼容；升级风险自负。
+#   - Stable：**同一 minor 线内**只允许 additive（新增导出符号、新增方法且给
+#     零值默认实现、新增错误值）；跨 minor 需要破坏性变更时，先走降级流程
+#     （降为 Experimental + 公告）再改——**降级是承诺的兑现方式**，不是违约。
+#   - Deprecated：本身仍按 Stable 兼容，但必须给替代符号与迁移路径；
+#     删除只发生在 minor 版本边界，且 CHANGELOG 必须带 BREAKING 段。
+#
+# 字段口径：
+#   - pkg：包路径（相对仓根；**根包写作 "."**；嵌套包用 / 分隔）。
+#   - level：三档级别之一，必须与该包 package doc 的「// 生命周期: <级别>」标记一致。
+#   - since：**当前级别**的承诺自哪一版起生效（本仓按「包文件最早出现的已发布
+#     tag」取，复算方法见 docs/api-compat.md）。
+#   - reason：定级理由，每条必填——定级是一份承诺，没有理由的承诺无从复核。
+#
+# 纪律：
+#   - 新增生产包 ⇒ 本清单同步登记 + 包注释打标记；
+#   - **定级不靠拍脑袋**：逐包核「实测下游消费方 + 历史 breaking 次数」两把尺，
+#     消费方为零且无承诺的包一律 Experimental——「已上架待取货」的件先标明不
+#     承诺兼容，有下游接手时再转 Stable。
+#
+# 「实测消费方」的口径（可复算）：
+#   候选集 = oekit 工作区内除 metrics 自身外的全部 git 仓，逐仓扫 HEAD 源码里
+#   github.com/oekit/metrics 与 github.com/oekit/metrics/resilience 的 import
+#   ⇒ 包级消费面；计数单位是「消费方仓数」+「import 文件数」（测试文件单列）。
+
+version: 1
+
+packages:
+  # ── Stable（2 个）：有真实下游 + 判据面已定型 ──
+  - pkg: .
+    level: Stable
+    since: v0.1.0
+    reason: 根包是模块主入口（Registry / BuildInfo / StartTimeSeconds / Init / InitService / RegisterReuse 族）。实测消费方 5 个仓（8 处 import，其中 3 处测试；bootstrap、hertz、httpx、kitex、middleware），自 v0.1.0 起导出面只做 additive（v0.1.14 CurrentService、v0.3.0 RegisterReuse、v0.4.1 InitService），近三个 minor（v0.2→v0.4）根包零 BREAKING——v0.4.0 的 BREAKING 仅限 resilience 子包。判据面已定型。
+  - pkg: resilience
+    level: Stable
+    since: v0.1.0
+    reason: 弹性指标共享面（Metrics / MetricsOption / 类型化 CircuitState / 跨机转换桥 / 标签常量）。实测消费方 3 个仓（12 处 import，其中 2 处测试；httpx、kitex/nacosgov、nns-endpoint），是本仓消费面最广的子包；近三个 minor 唯一 BREAKING 在 v0.4.0（删除历史 int 入口五件套，三个下游同批迁移并在 CHANGELOG 公告），此后 v0.4.1 InitService / v0.4.3 caller label 均为 additive 尾参——类型化判据面已定型。
+
+  # ── Experimental（2 个）：internal 内部件，无对外承诺 ──
+  - pkg: internal/register
+    level: Experimental
+    since: v0.4.3
+    reason: internal 内部件（容忍面注册复用骨架单源，第148单），Go 可见性规则已挡住外部引用，无对外承诺；实测外部消费方 0 个；文件于 2026-11-18 引入，最早随 v0.4.3 发布；登记只为「清单覆盖全部生产包」判据不留暗角。
+  - pkg: internal/warn
+    level: Experimental
+    since: v0.3.0
+    reason: internal 内部件（降级告警出口单源，第101单），Go 可见性规则已挡住外部引用，无对外承诺；实测外部消费方 0 个；最早随 v0.3.0 发布；登记只为「清单覆盖全部生产包」判据不留暗角。
+
+# 本波无 Deprecated 包，也无已标 // Deprecated: 的导出符号——symbols 段留空。
+symbols:

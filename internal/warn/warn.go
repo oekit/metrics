@@ -13,6 +13,8 @@
 // 约定：os.Stderr 在**调用时**取包级变量值——测试换入捕获文件即生效
 // （根包 metrics_test.go / resilience/state_test.go 的 captureStderr 依赖
 // 此契约，与收敛前 fmt.Fprintf(os.Stderr, …) 行为逐字节一致）。
+//
+// 生命周期: Experimental
 package warn
 
 import (
