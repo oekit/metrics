@@ -28,6 +28,8 @@
 // WARN 经 internal/warn 出口（"[metrics] WARN: " 前缀 + 结尾换行的单源）。
 // reg 不做 nil 兜底：nil 回退是各壳的文档化契约（RegisterReuse/#109 回退
 // metrics.Registry、resilience.NewMetrics/#50 同），内核不越权接管。
+//
+// 生命周期: Experimental
 package register
 
 import (

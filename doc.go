@@ -46,4 +46,6 @@
 //	reg := prometheus.NewRegistry()
 //	reg.MustRegister(collectors.NewGoCollector())
 //	// 传给 middleware.NewPrometheusMetrics(reg, ...) 或 hertz.MetricsHandlerFor(reg)
+//
+// 生命周期: Stable
 package metrics

@@ -24,6 +24,8 @@
 // DefaultLabelLimit，NewMetrics 的 WithLabelLimit 可调）——超限的新组合在
 // 首次写入时 fail-fast panic（fail-fast 而非静默丢弃：静默丢打点同样让
 // 指标说谎），高基数误用不会无界增长。
+//
+// 生命周期: Stable
 package resilience
 
 import (
