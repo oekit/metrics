@@ -53,8 +53,8 @@ packages:
     reason: 根包是模块主入口（Registry / BuildInfo / StartTimeSeconds / Init / InitService / RegisterReuse 族）。实测消费方 5 个仓（8 处 import，其中 3 处测试；bootstrap、hertz、httpx、kitex、middleware），自 v0.1.0 起导出面只做 additive（v0.1.14 CurrentService、v0.3.0 RegisterReuse、v0.4.1 InitService），近三个 minor（v0.2→v0.4）根包零 BREAKING——v0.4.0 的 BREAKING 仅限 resilience 子包。判据面已定型。
   - pkg: resilience
     level: Stable
-    since: v0.1.0
-    reason: 弹性指标共享面（Metrics / MetricsOption / 类型化 CircuitState / 跨机转换桥 / 标签常量）。实测消费方 3 个仓（12 处 import，其中 2 处测试；httpx、kitex/nacosgov、nns-endpoint），是本仓消费面最广的子包；近三个 minor 唯一 BREAKING 在 v0.4.0（删除历史 int 入口五件套，三个下游同批迁移并在 CHANGELOG 公告），此后 v0.4.1 InitService / v0.4.3 caller label 均为 additive 尾参——类型化判据面已定型。
+    since: v0.4.1
+    reason: 弹性指标共享面（Metrics / MetricsOption / 类型化 CircuitState / 跨机转换桥 / 标签常量）。实测消费方 3 个仓（12 处 import，其中 2 处测试；httpx、kitex/nacosgov、nns-endpoint），是本仓消费面最广的子包；近三个 minor 唯一 BREAKING 在 v0.4.0（删除历史 int 入口五件套，三个下游同批迁移并在 CHANGELOG 公告），此后 v0.4.1 InitService / v0.4.3 caller label 均为 additive 尾参——类型化判据面已定型，承诺自最后 BREAKING v0.4.0 的下一发布版 v0.4.1 起算。
 
   # ── Experimental（2 个）：internal 内部件，无对外承诺 ──
   - pkg: internal/register
