@@ -28,8 +28,15 @@
 # 字段口径：
 #   - pkg：包路径（相对仓根；**根包写作 "."**；嵌套包用 / 分隔）。
 #   - level：三档级别之一，必须与该包 package doc 的「// 生命周期: <级别>」标记一致。
-#   - since：**当前级别**的承诺自哪一版起生效（本仓按「包文件最早出现的已发布
-#     tag」取，复算方法见 docs/api-compat.md）。
+#   - since：**当前级别**的承诺自哪一版起生效。口径分两档（复算方法见
+#     docs/api-compat.md）：
+#     - Stable（**承诺起点**）= **最后一次 breaking 的下一发布版**——不是首发布
+#       版本/历史锚点。本仓 resilience v0.4.1（最后 BREAKING v0.4.0「删除历史
+#       int 入口五件套」的下一发布版）；根包历史零 breaking，v0.1.0 既是首现版
+#       也是承诺起点。
+#     - Experimental（不作兼容承诺）= 包文件**首现**的已发布 tag：internal/
+#       register v0.4.3、internal/warn v0.3.0。
+#     历史 breaking 记在 reason 里。
 #   - reason：定级理由，每条必填——定级是一份承诺，没有理由的承诺无从复核。
 #
 # 纪律：

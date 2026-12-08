@@ -22,7 +22,7 @@
 | 包 | 级别 | since | 说明 |
 |---|---|---|---|
 | `.`（根包） | Stable | v0.1.0 | Registry / BuildInfo / StartTimeSeconds / Init / InitService / RegisterReuse |
-| `resilience` | Stable | v0.1.0 | 弹性指标族 + 类型化 CircuitState + 跨机转换桥 |
+| `resilience` | Stable | v0.4.1 | 弹性指标族 + 类型化 CircuitState + 跨机转换桥（承诺起点＝最后 BREAKING v0.4.0 的下一发布版） |
 | `internal/register` | Experimental | v0.4.3 | 模块内注册复用骨架，Go internal 规则挡住外部引用 |
 | `internal/warn` | Experimental | v0.3.0 | 模块内降级告警出口，Go internal 规则挡住外部引用 |
 
@@ -32,8 +32,41 @@ Stable 承诺覆盖：导出符号的存在性、签名、文档化的可观测�
 
 0.x 阶段仓级 SemVer 允许 minor 带 breaking；**Stable 包在生命周期清单下按更
 严的包级承诺执行**：同一 minor 内 additive，跨 minor breaking 先降级公告。
-机制落地（v0.4.3）之前的历史变更不追溯判定；`since` 记录包文件最早出现的
-已发布 tag（`git log --diff-filter=A` + `git tag --contains`）。
+机制落地（v0.4.3）之前的历史变更不追溯判定。
+
+`since` 的口径分两档（**两个概念不能混**）：
+
+- **Stable ⇒ 承诺起点**＝该包当前级别承诺自哪一版起生效＝**最后一次 breaking
+  的下一发布版**（**不是**首发布版本/历史锚点）。本仓 `resilience` 的 since 是
+  **v0.4.1**（最后 BREAKING v0.4.0「删除历史 int 入口五件套」的下一发布版），
+  不是首现版 v0.1.0；根包 `.` 历史零 breaking，since v0.1.0 既是首现版也是
+  承诺起点。
+- **Experimental ⇒ 首现 tag**＝包文件首次出现的已发布 tag。Experimental 不作
+  兼容承诺，`since` 记的只是「从哪一版起存在」，没有「承诺窗口」可谈；本仓
+  `internal/register` v0.4.3、`internal/warn` v0.3.0 属此档。
+
+为什么 Stable 必须用「承诺起点」：把「已被 breaking 打断过的版本」划进当前
+级别的自宣承诺窗口，消费方据此以为 v0.4.0 删 int 五件套仍受 Stable 承诺保护，
+实际早已不保护——而 CHANGELOG 的 `## [v0.4.0]` 是实证。复算方法（找出该包
+**最后一次 breaking** 的发布版，取其下一发布版）：
+
+```sh
+# 1) 该包历史 breaking 的发布版（查 CHANGELOG 的 Breaking 段 / 版本节）
+grep -n -i 'breaking' CHANGELOG.md
+# 2) 取该 breaking 版本的下一发布版 —— 即承诺起点
+git tag --sort=v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | tail -1
+```
+
+首现 tag（历史锚点，**不是**承诺起点）另算，供对照：
+
+```sh
+sha=$(git log --diff-filter=A --format='%H' -- resilience/ | tail -1)
+git tag --contains "$sha" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | head -1
+```
+
+**清单与本文档必须同 PR**：改 `api-lifecycle.yaml` 的任一 `since`/level ⇒
+同一个 PR 里同步改本文档的表格（matrix-tools 的 api-lifecycle 门禁会校验两处
+一致性，漂移即红）。
 
 ## 分级依据（可复算）
 
