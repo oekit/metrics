@@ -1,6 +1,6 @@
 // Package metrics 提供通用的 Prometheus 指标注册和初始化（framework-agnostic）。
 //
-// 所有 enjoydream 后端服务共享此包，保持指标命名和标签的一致性。
+// oekit 矩阵各服务共享此包，保持指标命名和标签的一致性。
 // 本包只暴露 Registry 与指标类型，不绑定任何 HTTP 框架；
 // HTTP 适配器位于 hertz.MetricsHandler / hertz.MetricsHandlerFor / hertz.InitAndRegister。
 //
