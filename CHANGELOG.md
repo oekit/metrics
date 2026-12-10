@@ -1,3 +1,7 @@
+## [v0.4.4] — 2026-12-10
+
+- docs(api-compat): 补单源口径书引用（#195）; ci(governance): matrix_tools_ref 对齐最新判据并开启 --check-compat-doc + 启用 CodeQL 定时扫描（oekit/oekit#388）（#196）
+
 ## [v0.4.3] — 2026-11-21
 
 - 第三轮设计/缺陷审计（2026-11-21）metrics 修复：
