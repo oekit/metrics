@@ -55,7 +55,7 @@ const (
 //	cs, err := resilience.CircuitStateFromBreakerValue(int(bs))
 //
 // ⚠️ 入参是 **breaker 数值序**，不是 gobreaker 序：gobreaker 序（closed=0/half=1/
-// open=2）与本包枚举同序，请直接用 CircuitStateFromInt / 类型化常量，不要走本桥，
+// open=2）与本包枚举同序，请直接用 CircuitStateFromIntChecked / 类型化常量，不要走本桥，
 // 否则 1/2 会被互换。非法数值返回 ErrInvalidState 包装错误，绝不静默归 closed。
 func CircuitStateFromBreakerValue(v int) (CircuitState, error) {
 	switch v {
@@ -74,7 +74,7 @@ func CircuitStateFromBreakerValue(v int) (CircuitState, error) {
 // half-open = 0/1/2），即 CircuitStateFromBreakerValue 的反向转换。
 //
 // 返回的是 **breaker 数值序**（open=1、half-open=2），与本包枚举数值（open=2、
-// half-open=1）不同——禁止与本包 int 形态入口（ObserveTransition 等，gobreaker 序）
+// half-open=1）不同——禁止与本包已删的 int 形态入口（历史 ObserveTransition，gobreaker 序；v0.4.0 起类型化入口 ObserveTransitionTyped）
 // 混用。非法 CircuitState 取值（如 CircuitState(99)）返回 ErrInvalidState 包装错误。
 func (s CircuitState) BreakerValue() (int, error) {
 	switch s {
