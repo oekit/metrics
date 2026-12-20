@@ -199,13 +199,16 @@ func resetInitState(t *testing.T) {
 	prevRegistry := Registry
 	prevOnce := initOnce
 	prevService := currentService.Load()
+	prevInitReg := initRegV.Load()
 	Registry = prom.NewRegistry()
 	initOnce = sync.OnceFunc(initOnceBody)
 	currentService.Store(nil)
+	initRegV.Store(nil) // #215：注册目标选择随进程级状态一并复位
 	t.Cleanup(func() {
 		Registry = prevRegistry
 		initOnce = prevOnce
 		currentService.Store(prevService)
+		initRegV.Store(prevInitReg)
 	})
 }
 
@@ -496,4 +499,46 @@ func assertBuildInfoService(t *testing.T, reg prom.Gatherer, want string) {
 		}
 	}
 	t.Fatalf("app_build_info 缺少 service=%q 的序列（初始值未落进抓取面）", want)
+}
+
+// --- #215：Init 可变参形态与 WithRegistry 定制注册目标 ---
+
+// TestInit_WithRegistry_CustomTarget #215：WithRegistry 把内置指标注册进
+// 自定义 registry——包级 Registry 不再是恒定注册目标（resilience.NewMetrics
+// 的 reg 形参同款先例下沉到 Init），自有 registry 的宿主不再被迫吃全局。
+// 注册目标与生效 service 名同为「首调即定」：落选调用的 WithRegistry 不生效。
+func TestInit_WithRegistry_CustomTarget(t *testing.T) {
+	resetInitState(t)
+	custom := prom.NewRegistry()
+	Init("custom-reg-svc", WithRegistry(custom))
+
+	// 内置指标（含初始值）落进自定义 registry。
+	assertBuildInfoService(t, custom, "custom-reg-svc")
+
+	// 包级 Registry 不得沾染：注册目标已显式让渡。
+	if families, err := Registry.Gather(); err != nil {
+		t.Fatalf("gather package Registry: %v", err)
+	} else if len(families) != 0 {
+		t.Errorf("package Registry must stay untouched when WithRegistry overrides, got %d families", len(families))
+	}
+
+	// 落选调用的 WithRegistry 不换注册目标（首调即定契约扩展面）。
+	Init("loser-svc", WithRegistry(prom.NewRegistry()))
+	assertBuildInfoService(t, custom, "custom-reg-svc")
+}
+
+// TestInit_WithRegistry_NilFallsBackToGlobal #215：nil 参数 = 显式回退包级
+// Registry（Option 总则②；与 resilience.NewMetrics 的 nil reg 回退同口径）。
+func TestInit_WithRegistry_NilFallsBackToGlobal(t *testing.T) {
+	resetInitState(t)
+	Init("nil-reg-svc", WithRegistry(nil))
+	assertBuildInfoService(t, Registry, "nil-reg-svc")
+}
+
+// TestInit_ZeroOpts_Compat #215 兼容面：零参形态（既有调用方迁移零负担）
+// 与显式包级 Registry 行为一致——内置指标落包级 Registry。
+func TestInit_ZeroOpts_Compat(t *testing.T) {
+	resetInitState(t)
+	Init("zero-opts-svc")
+	assertBuildInfoService(t, Registry, "zero-opts-svc")
 }

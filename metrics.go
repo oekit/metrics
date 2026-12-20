@@ -53,6 +53,12 @@ var currentService atomic.Pointer[string]
 // 参数 serviceName 用于 app_build_info 的 service 标签，如 "fuxi_engine"、"moyu-server"。
 // 必须在 main.go 中调用，且在启动 Hertz server 之前。
 //
+// opts 可定制注册目标（WithRegistry，#215）：不传时注册进包级
+// metrics.Registry（既有行为，零兼容负担）；与生效 service 名一样
+// **首调即定**——落选调用的 opts 不生效。多数调用方零参即用：
+//
+//	metrics.Init("my-service")
+//
 // serviceName 为空是配置错误（配置零值透传最常见形态）——构造期
 // fail-fast panic（#140；Init 无 error 出口故用 panic，与本仓注册面的
 // fail-fast 同款纪律）：空名会让 CurrentService()=="" 的「未调用」判据
@@ -81,7 +87,53 @@ var currentService atomic.Pointer[string]
 // 非撞名的注册错误（同名不同形状等组合态错误）显式 panic——且因
 // sync.OnceFunc 的 panic 传播语义，后续**每次** Init 都会重炸同一错误，
 // 修复 Registry 上的冲突前不可能静默假装成功；契约：修冲突、重启进程。
-func Init(serviceName string) {
+// InitOption 是 Init 的函数选项（#215：WithRegistry 定制注册目标，
+// resilience.NewMetrics reg 形参同款先例）。
+type InitOption func(*initConfig)
+
+type initConfig struct {
+	reg prometheus.Registerer
+}
+
+// registry 返回生效注册目标：显式定制优先，零值回退包级 Registry。
+func (c *initConfig) registry() prometheus.Registerer {
+	if c.reg != nil {
+		return c.reg
+	}
+	return Registry
+}
+
+// WithRegistry 定制 Init 的注册目标：内置指标（go/process collector、
+// app_build_info、app_start_time_seconds）注册进该 Registerer——自有
+// registry 的宿主（多环境隔离、测试注入、自管 /metrics 抓取面）不再被迫
+// 接受包级全局。零值/未传 = 包级 metrics.Registry（既有行为，零兼容负担）；
+// nil 参数 = 显式回退包级 metrics.Registry（Option 总则②，与
+// resilience.NewMetrics 的 reg 形参 nil 回退同口径）。注册目标与生效
+// service 名同为「首调即定」（见 Init）。
+func WithRegistry(reg prometheus.Registerer) InitOption {
+	return func(c *initConfig) {
+		if reg != nil {
+			c.reg = reg
+		}
+	}
+}
+
+// initRegV 承载进程级初始化所选的注册目标（nil = 未选择，回退包级
+// Registry）。仅 CAS 首调写入（与生效名同源，#49 契约扩展）；initOnce
+// 体内读取。atomic.Pointer 防并发首调的写读竞态（包级全局可变状态
+// atomic 化，AGENTS 硬规则）——并发首调下注册目标与生效名一样按调度序
+// 裁决：抢先执行 initOnce 的调用读到 nil 即回退包级 Registry。
+var initRegV atomic.Pointer[prometheus.Registerer]
+
+// currentInitReg 返回本次进程级初始化的生效注册目标。
+func currentInitReg() prometheus.Registerer {
+	if p := initRegV.Load(); p != nil {
+		return *p
+	}
+	return Registry
+}
+
+func Init(serviceName string, opts ...InitOption) {
 	// 空名 fail-fast（#140）：先于 CAS 与 initOnce——panic 后无任何全局
 	// 副作用，CurrentService()=="" 保持只表示「未调用」。
 	if serviceName == "" {
@@ -89,11 +141,21 @@ func Init(serviceName string) {
 			"（app_build_info{service=\"\"} 与未初始化同值不可分、零告警），" +
 			"配置零值透传最常见形态（#140）")
 	}
+	cfg := initConfig{}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	// 首调即定（#49 契约不变）：OnceFunc 的 f 无参，生效名以第一个 CAS
 	// 成功的调用为准——原子序与「首次调用」一一对应，initMetrics 读到的
-	// 就是首调名；落选调用在尾部统一 WARN。
+	// 就是首调名；落选调用在尾部统一 WARN。注册目标（#215）随首调同源
+	// 生效：CAS 赢家写入 initRegV，initOnce 体内经 currentInitReg 读取。
 	name := serviceName
-	currentService.CompareAndSwap(nil, &name)
+	if currentService.CompareAndSwap(nil, &name) {
+		reg := cfg.registry()
+		initRegV.Store(&reg)
+	}
 
 	initOnce()
 
@@ -109,19 +171,22 @@ func Init(serviceName string) {
 }
 
 // initMetrics 注册内置指标并写初始值（经 initOnce 全进程恰好执行一次）。
-// 只有非撞名的注册失败才返回 error；撞名已在各 register* 内降级处置。
+// 注册目标为 CAS 首调所选（currentInitReg：WithRegistry 定制或包级
+// Registry 回退）。只有非撞名的注册失败才返回 error；撞名已在各
+// register* 内降级处置。
 func initMetrics() error {
-	if err := registerStateless(Registry, collectors.NewGoCollector(), "go collector"); err != nil {
+	reg := currentInitReg()
+	if err := registerStateless(reg, collectors.NewGoCollector(), "go collector"); err != nil {
 		return err
 	}
-	if err := registerStateless(Registry, collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), "process collector"); err != nil {
+	if err := registerStateless(reg, collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), "process collector"); err != nil {
 		return err
 	}
-	buildInfo, err := registerBuildInfo(Registry)
+	buildInfo, err := registerBuildInfo(reg)
 	if err != nil {
 		return err
 	}
-	startTime, err := registerStartTime(Registry)
+	startTime, err := registerStartTime(reg)
 	if err != nil {
 		return err
 	}
