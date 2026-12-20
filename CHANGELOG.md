@@ -1,3 +1,9 @@
+## [v0.5.0] — 2026-12-20
+
+- feat: Init 可变参形态 + WithRegistry 定制注册目标——nil=显式回退包级 Registry（resilience.NewMetrics nil reg 先例）、注册目标与 service 名同为首调即定（CAS atomic），零参零兼容负担（metrics#215）
+
+关联问题单：metrics#215。
+
 ## [v0.4.4] — 2026-12-10
 
 - docs(api-compat): 补单源口径书引用（#195）; ci(governance): matrix_tools_ref 对齐最新判据并开启 --check-compat-doc + 启用 CodeQL 定时扫描（oekit/oekit#388）（#196）
