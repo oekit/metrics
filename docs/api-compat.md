@@ -24,7 +24,7 @@
 | 包 | 级别 | since | 说明 |
 |---|---|---|---|
 | `.`（根包） | Stable | v0.1.0 | Registry / BuildInfo / StartTimeSeconds / Init / InitService / RegisterReuse |
-| `resilience` | Stable | v0.4.1 | 弹性指标族 + 类型化 CircuitState + 跨机转换桥（承诺起点＝最后 BREAKING v0.4.0 的下一发布版） |
+| `resilience` | Stable | v0.6.0 | 弹性指标族 + 类型化 CircuitState + 跨机转换桥（v0.6.0 起五个打点入口的 caller 为显式 string 尾参；承诺起点 v0.6.0） |
 | `internal/register` | Experimental | v0.4.3 | 模块内注册复用骨架，Go internal 规则挡住外部引用 |
 | `internal/warn` | Experimental | v0.3.0 | 模块内降级告警出口，Go internal 规则挡住外部引用 |
 
@@ -40,7 +40,7 @@ Stable 承诺覆盖：导出符号的存在性、签名、文档化的可观测�
 
 - **Stable ⇒ 承诺起点**＝该包当前级别承诺自哪一版起生效＝**最后一次 breaking
   的下一发布版**（**不是**首发布版本/历史锚点）。本仓 `resilience` 的 since 是
-  **v0.4.1**（最后 BREAKING v0.4.0「删除历史 int 入口五件套」的下一发布版），
+  **v0.6.0**（最后 BREAKING v0.6.0「移除 caller ...string 可选尾参兼容形态」），
   不是首现版 v0.1.0；根包 `.` 历史零 breaking，since v0.1.0 既是首现版也是
   承诺起点。
 - **Experimental ⇒ 首现 tag**＝包文件首次出现的已发布 tag。Experimental 不作
@@ -83,7 +83,8 @@ import；计数单位是「消费方仓数 + import 文件数」，测试文件�
 - **resilience**：3 个仓（httpx、kitex/nacosgov、nns-endpoint），12 处 import
   （2 处测试）。近三个 minor 唯一 BREAKING 在 v0.4.0（删除历史 int 入口五件
   套），三个下游同批迁移；此后仅 additive（InitService v0.4.1、caller label
-  v0.4.3）。⇒ 类型化判据面已定型，Stable。
+  v0.4.3）；v0.6.0 移除 caller ...string 可选尾参兼容形态（改为显式 caller
+  string 尾参并删除 callerOf，空串语义不变）⇒ 类型化判据面已定型，Stable。
 - **internal/register、internal/warn**：Go 可见性规则挡住外部引用，实测外部
   消费方 0 个；登记只为清单覆盖全部生产包，按 Experimental 管理，不承诺兼容。
 
