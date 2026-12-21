@@ -67,7 +67,7 @@ func TestStateMapping(t *testing.T) {
 			if err != nil {
 				t.Fatalf("fixture to=%d 非法：%v", fx.to, err)
 			}
-			m.ObserveTransitionTyped("svc", "httpx", from, to)
+			m.ObserveTransitionTyped("svc", "httpx", from, to, "")
 			if err := testutil.GatherAndCompare(reg,
 				strings.NewReader(wantExposition(fx)),
 				"test_breaker_state", "test_breaker_transitions_total"); err != nil {
@@ -138,7 +138,7 @@ func TestObserveBreakerState_TypedMatchesGaugeHelp(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			m, _ := newTestMetrics()
-			m.ObserveBreakerStateTyped("svc", "httpx", c.state)
+			m.ObserveBreakerStateTyped("svc", "httpx", c.state, "")
 			if got := testutil.ToFloat64(m.breakerState.WithLabelValues("svc", "", "httpx")); got != c.want {
 				t.Fatalf("ObserveBreakerStateTyped(%v) gauge=%v, want %v", c.state, got, c.want)
 			}
@@ -151,7 +151,7 @@ func TestObserveBreakerState_TypedMatchesGaugeHelp(t *testing.T) {
 func TestObserveTransitionTyped_RefreshesGaugeWithoutWarn(t *testing.T) {
 	m, _ := newTestMetrics()
 	out := captureStderr(t, func() {
-		m.ObserveTransitionTyped("svc", "httpx", CircuitStateClosed, CircuitStateOpen)
+		m.ObserveTransitionTyped("svc", "httpx", CircuitStateClosed, CircuitStateOpen, "")
 	})
 	if got := testutil.ToFloat64(m.breakerState.WithLabelValues("svc", "", "httpx")); got != 2 {
 		t.Fatalf("ObserveTransitionTyped 后 gauge=%v, want 2", got)
@@ -208,7 +208,7 @@ func TestCircuitStateString_IsPure_NoWarn(t *testing.T) {
 func TestObserveTransitionTyped_InvalidFromRejected(t *testing.T) {
 	m, reg := newTestMetrics()
 	out := captureStderr(t, func() {
-		m.ObserveTransitionTyped("svc", "httpx", CircuitState(99), CircuitStateClosed)
+		m.ObserveTransitionTyped("svc", "httpx", CircuitState(99), CircuitStateClosed, "")
 	})
 	if n := strings.Count(out, "[metrics] WARN:"); n != 1 {
 		t.Fatalf("非法 from 应告警恰好一次，got %d 次：%q", n, out)
@@ -232,7 +232,7 @@ test_breaker_state{caller="",kind="httpx",service="svc"} 0
 
 	// 合法迁移零告警（既有口径在 #104/#139 之后保持不变）
 	out = captureStderr(t, func() {
-		m.ObserveTransitionTyped("svc", "httpx", CircuitStateClosed, CircuitStateOpen)
+		m.ObserveTransitionTyped("svc", "httpx", CircuitStateClosed, CircuitStateOpen, "")
 	})
 	if out != "" {
 		t.Fatalf("合法迁移不得产生 WARN：%q", out)
@@ -245,7 +245,7 @@ test_breaker_state{caller="",kind="httpx",service="svc"} 0
 func TestObserveTransitionTyped_InvalidToRejected(t *testing.T) {
 	m, reg := newTestMetrics()
 	out := captureStderr(t, func() {
-		m.ObserveTransitionTyped("svc", "httpx", CircuitStateClosed, CircuitState(99))
+		m.ObserveTransitionTyped("svc", "httpx", CircuitStateClosed, CircuitState(99), "")
 	})
 	if n := strings.Count(out, "[metrics] WARN:"); n != 2 {
 		t.Fatalf("非法 to 应有「拒绝计数」「gauge 兜底」两条 WARN，got %d 次：%q", n, out)
