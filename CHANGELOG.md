@@ -1,3 +1,8 @@
+## [v0.8.0] — 2026-12-23
+
+- fix: Init 并发首调合并为单一 atomic initState 快照，消除 service/registry split-brain
+fix(resilience): 同 registry+namespace 多实例共享基数 guard 与 InitService 幂等状态
+
 ## [v0.7.0] — 2026-12-22
 
 - fix(resilience): CircuitState.String() 非法值返回 "invalid"（不再伪装 open 使指标说谎）；内部改用私有 validate helper（导出 API 保留）
