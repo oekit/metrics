@@ -221,6 +221,40 @@ func (g *cardinalityGuard) has(family string, labels ...string) bool {
 	return ok
 }
 
+// sharedGuards 以共享 collector 实例指针为键（registerReuse 保证同
+// registry+namespace 返回同一组 collector；collector 复用即 series 共享，
+// 二者天然同生命周期，也无需依赖 Registerer 的可比性）。同一 registry+
+// namespace 的多个 Metrics 实例经任意共享 collector 找回同一 guard。
+var (
+	sharedGuardsMu sync.Mutex
+	sharedGuards   = make(map[any]*cardinalityGuard)
+)
+
+// sharedCardinalityGuard 返回绑定到共享 collector 的进程级基数守卫：同一
+// registry+namespace 多次 NewMetrics 拿到同一 guard（seen/limit 同一份）——
+// 此前 guard 按实例创建，N 个共享 collector 的实例各自记账会让实际标签
+// 组合数放大到 N×limit，且 InitService 的「已写过即幂等」判据跨实例失效
+// （后建实例把已推进的 breaker_state 重置回 closed）。limit 以首次构造为准
+// （同一 family 在抓取面只有一个基数宇宙）。任一 collector 命中既有 guard
+// 即复用并补齐映射（个别 family 异型降级成未注册 fresh 时其余 family 仍共享）。
+func sharedCardinalityGuard(limit int, collectors ...any) *cardinalityGuard {
+	sharedGuardsMu.Lock()
+	defer sharedGuardsMu.Unlock()
+	for _, c := range collectors {
+		if g, ok := sharedGuards[c]; ok {
+			for _, other := range collectors {
+				sharedGuards[other] = g
+			}
+			return g
+		}
+	}
+	g := newCardinalityGuard(limit)
+	for _, c := range collectors {
+		sharedGuards[c] = g
+	}
+	return g
+}
+
 // Metrics 弹性指标集。
 //
 //	{ns}_breaker_state{service,caller,kind}                     Gauge   当前熔断状态（0 closed/1 half-open/2 open）
@@ -272,7 +306,7 @@ func NewMetrics(reg prom.Registerer, namespace string, opts ...MetricsOption) *M
 			opt(&cfg)
 		}
 	}
-	m := &Metrics{guard: newCardinalityGuard(cfg.labelLimit)}
+	m := &Metrics{}
 	m.breakerState = registerReuse(reg, prom.NewGaugeVec(prom.GaugeOpts{
 		Name:      "breaker_state",
 		Namespace: namespace,
@@ -293,6 +327,10 @@ func NewMetrics(reg prom.Registerer, namespace string, opts ...MetricsOption) *M
 		Namespace: namespace,
 		Help:      "Total number of retry attempts (excluding the initial attempt).",
 	}, []string{LabelService, LabelCaller, LabelKind}))
+	// 基数守卫绑定到实际共享的 collector 实例（同 registry+namespace 复用
+	// 同一组实例 ⇒ 同一份 seen/limit），跨实例共享限额与 InitService 幂等面。
+	m.guard = sharedCardinalityGuard(cfg.labelLimit,
+		m.breakerState, m.breakerTransitions, m.breakerRejected, m.retryAttempts)
 	return m
 }
 
