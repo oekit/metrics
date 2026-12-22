@@ -1,3 +1,7 @@
+## [v0.6.0] — 2026-12-22
+
+- BREAKING(resilience): InitService/ObserveBreakerStateTyped/ObserveTransitionTyped/ObserveRejected/ObserveRetry 的 caller 由变长兼容尾参改为显式 string 参数（空串 = 未标识），删除 callerOf
+
 ## [v0.5.0] — 2026-12-20
 
 - feat: Init 可变参形态 + WithRegistry 定制注册目标——nil=显式回退包级 Registry（resilience.NewMetrics nil reg 先例）、注册目标与 service 名同为首调即定（CAS atomic），零参零兼容负担（metrics#215）
