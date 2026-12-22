@@ -46,9 +46,24 @@ func initOnceBody() {
 // 整体跳过 f，注册半途而废、app_build_info 永久缺失且零线索（#90 实测）。
 var initOnce = sync.OnceFunc(initOnceBody)
 
-// currentService 保存 Init 首次调用生效的 service 名（Init 之外只读）。
-// 用 atomic 而非裸 string：CurrentService 可能与首次 Init 并发执行（#49）。
-var currentService atomic.Pointer[string]
+// initState 是 Init 首调原子发布的单一快照：生效 service 名 + 注册目标。
+// 此前 currentService 与 initRegV 是两次独立 atomic 发布，并发首调时
+// CAS 赢家写名字后、写注册目标前，另一 goroutine 可能已先执行 initOnce，
+// 读到「名字已定、注册目标未定（回退包级 Registry）」的 split-brain。合并
+// 成一次 CAS 发布后，initOnce 体内只读同一份快照，二者永远同源。
+type initState struct {
+	service string
+	reg     prometheus.Registerer
+}
+
+// initStateV 保存 Init 首调生效的完整快照（nil = 尚未调用 Init）。
+// 仅 CAS 首调写入；CurrentService 与 initMetrics 读同一快照，并发安全。
+var initStateV atomic.Pointer[initState]
+
+// initAfterPublishHook 是测试专用暂停缝（export_test.go 的
+// setInitAfterPublishHook 注入）：首调 CAS 发布快照之后、进入 initOnce 之前
+// 同步调用，用于确定性编排并发首调交错；生产始终为 nil（零开销 no-op）。
+var initAfterPublishHook func()
 
 // Init 注册所有通用指标并设置初始值。
 // 参数 serviceName 用于 app_build_info 的 service 标签，如 "fuxi_engine"、"moyu-server"。
@@ -126,17 +141,11 @@ func WithRegistry(reg prometheus.Registerer) InitOption {
 	}
 }
 
-// initRegV 承载进程级初始化所选的注册目标（nil = 未选择，回退包级
-// Registry）。仅 CAS 首调写入（与生效名同源，#49 契约扩展）；initOnce
-// 体内读取。atomic.Pointer 防并发首调的写读竞态（包级全局可变状态
-// atomic 化，AGENTS 硬规则）——并发首调下注册目标与生效名一样按调度序
-// 裁决：抢先执行 initOnce 的调用读到 nil 即回退包级 Registry。
-var initRegV atomic.Pointer[prometheus.Registerer]
-
-// currentInitReg 返回本次进程级初始化的生效注册目标。
+// currentInitReg 返回本次进程级初始化的生效注册目标（未初始化或快照
+// 未携带注册目标时回退包级 Registry）。
 func currentInitReg() prometheus.Registerer {
-	if p := initRegV.Load(); p != nil {
-		return *p
+	if st := initStateV.Load(); st != nil && st.reg != nil {
+		return st.reg
 	}
 	return Registry
 }
@@ -155,15 +164,16 @@ func Init(serviceName string, opts ...InitOption) {
 			opt(&cfg)
 		}
 	}
-	// 首调即定（#49 契约不变）：OnceFunc 的 f 无参，生效名以第一个 CAS
-	// 成功的调用为准——原子序与「首次调用」一一对应，initMetrics 读到的
-	// 就是首调名；落选调用在尾部统一 WARN。注册目标（#215）随首调同源
-	// 生效：CAS 赢家写入 initRegV，initOnce 体内经 currentInitReg 读取。
-	name := serviceName
-	first := currentService.CompareAndSwap(nil, &name)
-	if first {
-		reg := cfg.registry()
-		initRegV.Store(&reg)
+	// 首调即定（#49 契约不变）：OnceFunc 的 f 无参，生效 service 名与注册
+	// 目标（#215）打包成单一快照一次 CAS 发布——原子序与「首次调用」一一
+	// 对应，initMetrics 读到的名字与注册目标必来自同一赢家（消除两步发布
+	// 的 split-brain）；落选调用在尾部统一 WARN。
+	first := initStateV.CompareAndSwap(nil, &initState{
+		service: serviceName,
+		reg:     cfg.registry(),
+	})
+	if first && initAfterPublishHook != nil {
+		initAfterPublishHook()
 	}
 
 	initOnce()
@@ -211,7 +221,17 @@ func sameRegisterer(a, b prometheus.Registerer) bool {
 // Registry 回退）。只有非撞名的注册失败才返回 error；撞名已在各
 // register* 内降级处置。
 func initMetrics() error {
-	reg := currentInitReg()
+	// 同一快照读取生效 service 名与注册目标（Init 的 CAS 在 initOnce 之前，
+	// 且整份快照一次发布：二者不会 split-brain）。
+	st := initStateV.Load()
+	service := ""
+	var reg prometheus.Registerer = Registry
+	if st != nil {
+		service = st.service
+		if st.reg != nil {
+			reg = st.reg
+		}
+	}
 	if err := registerStateless(reg, collectors.NewGoCollector(), "go collector"); err != nil {
 		return err
 	}
@@ -227,8 +247,7 @@ func initMetrics() error {
 		return err
 	}
 
-	// service 名此刻必然已定：Init 先 CAS currentService 再触发 initOnce。
-	service := CurrentService()
+	// service 名此刻必然已定：Init 先 CAS 发布含 service/reg 的快照再触发 initOnce。
 	if buildInfo != nil {
 		buildInfo.WithLabelValues(
 			service,
@@ -284,8 +303,8 @@ func registerStartTime(reg prometheus.Registerer) (prometheus.Gauge, error) {
 // 故空串只可能是「未调用」这一种情形，判据不再与「Init("")」混淆。
 // 并发安全。
 func CurrentService() string {
-	if p := currentService.Load(); p != nil {
-		return *p
+	if st := initStateV.Load(); st != nil {
+		return st.service
 	}
 	return ""
 }

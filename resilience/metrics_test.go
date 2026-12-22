@@ -73,6 +73,50 @@ func TestNewMetrics_RegistryReuse(t *testing.T) {
 	}
 }
 
+// TestNewMetrics_SharedGuardAcrossInstances 回归：同一 registry+namespace
+// 两个 NewMetrics 实例复用共享 collector 时，必须共用同一份基数守卫
+// （seen/limit）——否则各自记账会让实际组合数放大到 2×limit，且 InitService
+// 的「已写过即幂等」判据在另一实例上失效（重置已推进状态）。不同 family
+// 仍各自独立记账。
+func TestNewMetrics_SharedGuardAcrossInstances(t *testing.T) {
+	reg := prom.NewRegistry()
+	m1 := NewMetrics(reg, "shared", WithLabelLimit(2))
+	m2 := NewMetrics(reg, "shared", WithLabelLimit(2))
+	if m1.guard != m2.guard {
+		t.Fatal("同 registry+namespace 的两实例必须共享同一 cardinalityGuard")
+	}
+	if m1.breakerState != m2.breakerState {
+		t.Fatal("前置条件：同 registry+namespace 应复用同一 breaker_state collector")
+	}
+
+	m1.ObserveBreakerStateTyped("svc1", "httpx", CircuitStateClosed, "")
+	m2.ObserveBreakerStateTyped("svc2", "httpx", CircuitStateClosed, "")
+	// 两实例合计已占满 limit=2：第三个新组合无论走哪个实例都必须 panic。
+	msg := mustPanic(t, "共享 collector 第 3 个组合", func() {
+		m2.ObserveBreakerStateTyped("svc3", "httpx", CircuitStateClosed, "")
+	})
+	if !strings.Contains(msg, "上限 2") {
+		t.Fatalf("panic 消息应带上限 2, got: %s", msg)
+	}
+
+	// InitService 跨实例幂等：m2 已推进 svc1 到 open，m1 迟到的 InitService
+	// 不得把 gauge 重置回 closed（共享 seen 判据命中）。
+	m2.ObserveBreakerStateTyped("svc1", "httpx", CircuitStateOpen, "")
+	m1.InitService("svc1", "httpx", "")
+	if got := testutil.ToFloat64(m2.breakerState.WithLabelValues("svc1", "", "httpx")); got != 2 {
+		t.Fatalf("跨实例 InitService 不得重置已推进状态，gauge=%v, want 2", got)
+	}
+
+	// family 独立记账：breaker_state 已满，retry_attempts 仍有自己的预算。
+	m2.ObserveRetry("svc3", "httpx", "")
+
+	// 不同 registry 即使同 namespace 也是不同 collector/基数宇宙。
+	m3 := NewMetrics(prom.NewRegistry(), "shared", WithLabelLimit(2))
+	if m3.guard == m1.guard {
+		t.Fatal("不同 registry 不应共享 cardinalityGuard")
+	}
+}
+
 // TestNewMetrics_Defaults 验证 reg/namespace 缺省回退。
 func TestNewMetrics_Defaults(t *testing.T) {
 	if NewMetrics(nil, "") == nil {

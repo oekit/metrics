@@ -144,6 +144,68 @@ func TestInit_ConcurrentSafe(t *testing.T) {
 	}
 }
 
+// TestInit_ConcurrentFirstCall_ServiceAndRegistryAtomic 回归：并发首调时
+// service 名与注册目标必须同一份原子快照发布（不得 split-brain）。用测试
+// 暂停钩子把首调赢家卡在「快照已发布、尚未进入 initOnce」处，让落选调用
+// 抢先进入 initOnce 完成注册：initMetrics 必须读到赢家的 service 与
+// WithRegistry 目标（旧两步发布下此处会落进包级 Registry 且与名字错配）。
+func TestInit_ConcurrentFirstCall_ServiceAndRegistryAtomic(t *testing.T) {
+	resetInitState(t)
+	regA := prom.NewRegistry()
+	regB := prom.NewRegistry()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	setInitAfterPublishHook(func() {
+		close(entered)
+		<-release
+	})
+	t.Cleanup(func() {
+		select {
+		case <-release: // 已关闭
+		default:
+			close(release)
+		}
+	})
+
+	aDone := make(chan struct{})
+	go func() {
+		defer close(aDone)
+		Init("atomic-winner", WithRegistry(regA))
+	}()
+	<-entered
+
+	// 赢家已发布快照并暂停；落选调用抢先执行 initOnce。
+	_, drain := captureStderr(t)
+	bDone := make(chan struct{})
+	go func() {
+		defer close(bDone)
+		Init("atomic-loser", WithRegistry(regB))
+	}()
+	<-bDone
+	lines := drain()
+	close(release)
+	<-aDone
+
+	if got := CurrentService(); got != "atomic-winner" {
+		t.Fatalf("CurrentService() = %q, want atomic-winner", got)
+	}
+	// 内置指标（含 app_build_info 初始值）必须全部落进赢家的自定义 registry。
+	assertBuildInfoService(t, regA, "atomic-winner")
+	// 落选 registry 与包级 Registry 不得沾染（旧 split-brain 会落进包级）。
+	for name, reg := range map[string]prom.Gatherer{"loser": regB, "package": Registry} {
+		fams, err := reg.Gather()
+		if err != nil {
+			t.Fatalf("gather %s registry: %v", name, err)
+		}
+		if len(fams) != 0 {
+			t.Fatalf("%s registry 不应被注册（注入 %d 个 family）——service 与注册目标必须同源", name, len(fams))
+		}
+	}
+	if want := "atomic-loser"; !strings.Contains(strings.Join(lines, "\n"), want) {
+		t.Fatalf("落选调用应打 stderr WARN 提示参数被忽略, got %v", lines)
+	}
+}
+
 // TestInit_EmptyServiceName_FailFast 端到端（#140）：Init("") 构造期
 // fail-fast panic——空名会让 CurrentService()=="" 的「未调用」判据失效
 // （本仓测试自己在用这个判据），app_build_info{service=""} 与未初始化
@@ -190,7 +252,7 @@ func TestStartTimeSeconds_NotNil(t *testing.T) {
 	}
 }
 
-// resetInitState 把 Init 的进程级状态（initOnce/currentService/Registry）
+// resetInitState 把 Init 的进程级状态（initOnce/initStateV/Registry）
 // 换成本用例的独立面并在结束时还原：进程级全局面在用例/轮次之间没有
 // 隔离（#55 在 resilience 侧的同款教训），端到端 Init 用例必须自建隔离面，
 // 且不得污染后续用例看到的既有状态。
@@ -198,17 +260,17 @@ func resetInitState(t *testing.T) {
 	t.Helper()
 	prevRegistry := Registry
 	prevOnce := initOnce
-	prevService := currentService.Load()
-	prevInitReg := initRegV.Load()
+	prevState := initStateV.Load()
+	prevHook := initAfterPublishHook
 	Registry = prom.NewRegistry()
 	initOnce = sync.OnceFunc(initOnceBody)
-	currentService.Store(nil)
-	initRegV.Store(nil) // #215：注册目标选择随进程级状态一并复位
+	initStateV.Store(nil) // 单一 initState 快照复位（service/reg 同源，无 split-brain）
+	initAfterPublishHook = nil
 	t.Cleanup(func() {
 		Registry = prevRegistry
 		initOnce = prevOnce
-		currentService.Store(prevService)
-		initRegV.Store(prevInitReg)
+		initStateV.Store(prevState)
+		initAfterPublishHook = prevHook
 	})
 }
 
