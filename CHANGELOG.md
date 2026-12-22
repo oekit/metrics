@@ -1,3 +1,8 @@
+## [v0.7.0] — 2026-12-22
+
+- fix(resilience): CircuitState.String() 非法值返回 "invalid"（不再伪装 open 使指标说谎）；内部改用私有 validate helper（导出 API 保留）
+fix: Init 后续调用传入不同 WithRegistry 时 stderr WARN（不再静默忽略选项）
+
 ## [v0.6.0] — 2026-12-22
 
 - BREAKING(resilience): InitService/ObserveBreakerStateTyped/ObserveTransitionTyped/ObserveRejected/ObserveRetry 的 caller 由变长兼容尾参改为显式 string 参数（空串 = 未标识），删除 callerOf
