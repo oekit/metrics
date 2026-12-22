@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"errors"
+	"reflect"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -55,7 +56,9 @@ var currentService atomic.Pointer[string]
 //
 // opts 可定制注册目标（WithRegistry，#215）：不传时注册进包级
 // metrics.Registry（既有行为，零兼容负担）；与生效 service 名一样
-// **首调即定**——落选调用的 opts 不生效。多数调用方零参即用：
+// **首调即定**——落选调用的 opts 不生效（若落选调用显式传入与生效目标
+// 不同的 WithRegistry，打 stderr WARN 提示，不再静默忽略）。多数调用方
+// 零参即用：
 //
 //	metrics.Init("my-service")
 //
@@ -93,6 +96,10 @@ type InitOption func(*initConfig)
 
 type initConfig struct {
 	reg prometheus.Registerer
+	// regSet 标记 WithRegistry 是否被显式调用（含传入 nil = 显式回退包级
+	// Registry）。用于后续 Init 调用检测「显式传了不同的注册目标」并打
+	// stderr WARN（首调即定契约不便，但静默忽略是误用零线索）。
+	regSet bool
 }
 
 // registry 返回生效注册目标：显式定制优先，零值回退包级 Registry。
@@ -112,6 +119,7 @@ func (c *initConfig) registry() prometheus.Registerer {
 // service 名同为「首调即定」（见 Init）。
 func WithRegistry(reg prometheus.Registerer) InitOption {
 	return func(c *initConfig) {
+		c.regSet = true
 		if reg != nil {
 			c.reg = reg
 		}
@@ -152,7 +160,8 @@ func Init(serviceName string, opts ...InitOption) {
 	// 就是首调名；落选调用在尾部统一 WARN。注册目标（#215）随首调同源
 	// 生效：CAS 赢家写入 initRegV，initOnce 体内经 currentInitReg 读取。
 	name := serviceName
-	if currentService.CompareAndSwap(nil, &name) {
+	first := currentService.CompareAndSwap(nil, &name)
+	if first {
 		reg := cfg.registry()
 		initRegV.Store(&reg)
 	}
@@ -168,6 +177,33 @@ func Init(serviceName string, opts ...InitOption) {
 			"如需更名请重启进程",
 			serviceName, effective)
 	}
+	// 后续调用显式传入 WithRegistry 且目标与首调生效值不同：打 WARN 而非
+	// 静默忽略（注册目标同为「首调即定」，误以为换 registry 成功会让内置
+	// 指标在预期抓取面上整体缺席）。未传 WithRegistry 的重复 Init 不告警。
+	if !first && cfg.regSet {
+		if requested, effective := cfg.registry(), currentInitReg(); !sameRegisterer(requested, effective) {
+			warn.Warnf("Init(%q) 的 WithRegistry 与首次调用生效的注册目标不一致，本次 WithRegistry 被忽略"+
+				"——内置指标仍注册在首次注册目标上；如需更换注册目标请重启进程",
+				serviceName)
+		}
+	}
+}
+
+// sameRegisterer 判定两个 Registerer 是否指向同一目标（指针/可比类型按
+// 身份，nil 与 nil 相等；动态类型不可比时保守判不等）。注册目标身份比较
+// 不能直接写 a == b：接口动态类型若含不可比字段，比较会运行期 panic。
+func sameRegisterer(a, b prometheus.Registerer) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	if va.Type() != vb.Type() {
+		return false
+	}
+	if va.Type().Comparable() {
+		return a == b
+	}
+	return false
 }
 
 // initMetrics 注册内置指标并写初始值（经 initOnce 全进程恰好执行一次）。
