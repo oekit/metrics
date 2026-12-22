@@ -77,15 +77,16 @@ func CircuitStateFromBreakerValue(v int) (CircuitState, error) {
 // half-open=1）不同——禁止与本包已删的 int 形态入口（历史 ObserveTransition，gobreaker 序；v0.4.0 起类型化入口 ObserveTransitionTyped）
 // 混用。非法 CircuitState 取值（如 CircuitState(99)）返回 ErrInvalidState 包装错误。
 func (s CircuitState) BreakerValue() (int, error) {
+	if err := validateCircuitState(s); err != nil {
+		return 0, err
+	}
 	switch s {
 	case CircuitStateClosed:
 		return BreakerValueClosed, nil
 	case CircuitStateOpen:
 		return BreakerValueOpen, nil
-	case CircuitStateHalfOpen:
+	default: // CircuitStateHalfOpen（validateCircuitState 已排除其余取值）
 		return BreakerValueHalfOpen, nil
-	default:
-		return 0, fmt.Errorf("%w：CircuitState 取值 %d", ErrInvalidState, int(s))
 	}
 }
 

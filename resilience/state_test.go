@@ -113,12 +113,13 @@ func TestCircuitStateFromIntChecked(t *testing.T) {
 	}
 }
 
-// TestCircuitStateString_IllegalFallsLoud 验证非法类型化取值的 String 不再
-// 静默归 "closed"（#66 同病入口）——fail-loud 归 "open"。
-func TestCircuitStateString_IllegalFallsLoud(t *testing.T) {
+// TestCircuitStateString_IllegalIsInvalid 验证非法类型化取值的 String 既不
+// 静默归 "closed" 也不伪装成 "open"（合法档位），返回显式 "invalid"——
+// 指标不再说谎，非法状态在抓取面上可分辨。
+func TestCircuitStateString_IllegalIsInvalid(t *testing.T) {
 	for _, bad := range []CircuitState{CircuitState(-1), CircuitState(3), CircuitState(99)} {
-		if got := bad.String(); got != "open" {
-			t.Fatalf("CircuitState(%d).String()=%q, want \"open\"（fail-loud，#66）", int(bad), got)
+		if got := bad.String(); got != "invalid" {
+			t.Fatalf("CircuitState(%d).String()=%q, want \"invalid\"", int(bad), got)
 		}
 	}
 }
@@ -186,13 +187,14 @@ func captureStderr(t *testing.T, fn func()) string {
 // TestCircuitStateString_IsPure_NoWarn String 为纯函数（#104）：非法值重复
 // 调用不产生任何 stderr 输出。Stringer 会被 %v/panic dump/pprof 标签/调试器
 // 间接调用——副作用告警在非法值循环场景逐事件刷屏且无法关闭；fail-loud 已
-// 收敛到显式转换/打点入口（CircuitStateFromInt / ObserveBreakerStateTyped /
-// ObserveTransitionTyped，各自 WARN 语义不变）。标签兜底值 "open" 不变。
+// 收敛到显式转换/打点入口（CircuitStateFromIntChecked /
+// ObserveBreakerStateTyped / ObserveTransitionTyped，各自 WARN 语义不变）。
+// 非法值标签为 "invalid"。
 func TestCircuitStateString_IsPure_NoWarn(t *testing.T) {
 	out := captureStderr(t, func() {
 		for range 1000 {
-			if got := CircuitState(99).String(); got != "open" {
-				t.Fatalf("CircuitState(99).String()=%q, want \"open\"", got)
+			if got := CircuitState(99).String(); got != "invalid" {
+				t.Fatalf("CircuitState(99).String()=%q, want \"invalid\"", got)
 			}
 		}
 	})

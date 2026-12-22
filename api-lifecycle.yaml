@@ -59,12 +59,12 @@ packages:
   # ── Stable（2 个）：有真实下游 + 判据面已定型 ──
   - pkg: .
     level: Stable
-    since: v0.1.0
-    reason: 根包是模块主入口（Registry / BuildInfo / StartTimeSeconds / Init / InitService / RegisterReuse 族）。实测消费方 5 个仓（8 处 import，其中 3 处测试；bootstrap、hertz、httpx、kitex、middleware），自 v0.1.0 起导出面只做 additive（v0.1.14 CurrentService、v0.3.0 RegisterReuse、v0.4.1 InitService），近三个 minor（v0.2→v0.4）根包零 BREAKING——v0.4.0 的 BREAKING 仅限 resilience 子包。判据面已定型。
+    since: v0.7.0
+    reason: 根包是模块主入口（Registry / BuildInfo / StartTimeSeconds / Init / InitService / RegisterReuse 族）。实测消费方 5 个仓（8 处 import，其中 3 处测试；bootstrap、hertz、httpx、kitex、middleware），自 v0.1.0 起导出面只做 additive（v0.1.14 CurrentService、v0.3.0 RegisterReuse、v0.4.1 InitService），近三个 minor（v0.2→v0.4）根包零 BREAKING——v0.4.0 的 BREAKING 仅限 resilience 子包；v0.7.0 深修：Init 后续调用显式传入与首调不同 WithRegistry 时打 stderr WARN（不再静默忽略，签名不变）。判据面已定型。
   - pkg: resilience
     level: Stable
-    since: v0.6.0
-    reason: 弹性指标共享面（Metrics / MetricsOption / 类型化 CircuitState / 跨机转换桥 / 标签常量）。实测消费方 3 个仓（12 处 import，其中 2 处测试；httpx、kitex/nacosgov、nns-endpoint），是本仓消费面最广的子包；近三个 minor 唯一 BREAKING 在 v0.4.0（删除历史 int 入口五件套，三个下游同批迁移并在 CHANGELOG 公告），此后 v0.4.1 InitService / v0.4.3 caller label 均为 additive 尾参——类型化判据面已定型；v0.6.0 移除 caller ...string 可选尾参兼容形态（InitService / ObserveBreakerStateTyped / ObserveTransitionTyped / ObserveRejected / ObserveRetry 均改为显式 caller string 尾参并删除 callerOf，签名 breaking；空串语义不变）⇒ 承诺自 v0.6.0 起。
+    since: v0.7.0
+    reason: 弹性指标共享面（Metrics / MetricsOption / 类型化 CircuitState / 跨机转换桥 / 标签常量）。实测消费方 3 个仓（12 处 import，其中 2 处测试；httpx、kitex/nacosgov、nns-endpoint），是本仓消费面最广的子包；近三个 minor 唯一 BREAKING 在 v0.4.0（删除历史 int 入口五件套，三个下游同批迁移并在 CHANGELOG 公告），此后 v0.4.1 InitService / v0.4.3 caller label 均为 additive 尾参——类型化判据面已定型；v0.6.0 移除 caller ...string 可选尾参兼容形态（InitService / ObserveBreakerStateTyped / ObserveTransitionTyped / ObserveRejected / ObserveRetry 均改为显式 caller string 尾参并删除 callerOf，签名 breaking；空串语义不变）；v0.7.0 深修：CircuitState.String() 对非法枚举值由伪装 "open" 改为显式 "invalid"（指标不再说谎，合法三态不变），内部改单源 validateCircuitState（导出 API 不变）⇒ 承诺自 v0.7.0 起。
 
   # ── Experimental（2 个）：internal 内部件，无对外承诺 ──
   - pkg: internal/register

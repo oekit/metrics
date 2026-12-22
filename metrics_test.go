@@ -522,9 +522,39 @@ func TestInit_WithRegistry_CustomTarget(t *testing.T) {
 		t.Errorf("package Registry must stay untouched when WithRegistry overrides, got %d families", len(families))
 	}
 
-	// 落选调用的 WithRegistry 不换注册目标（首调即定契约扩展面）。
+	// 落选调用的 WithRegistry 不换注册目标（首调即定契约扩展面），且必须
+	// 打 stderr WARN（不再静默忽略）。
+	_, drain := captureStderr(t)
 	Init("loser-svc", WithRegistry(prom.NewRegistry()))
+	warnSeen := false
+	for _, line := range drain() {
+		if strings.Contains(line, "WARN") && strings.Contains(line, "WithRegistry") {
+			warnSeen = true
+		}
+	}
+	if !warnSeen {
+		t.Fatal("落选调用传入不同 WithRegistry 时必须打 stderr WARN（不得静默忽略）")
+	}
 	assertBuildInfoService(t, custom, "custom-reg-svc")
+}
+
+// TestInit_WithRegistry_SameOrOmittedLaterCallQuiet：后续调用传同一注册
+// 目标（身份相同）或不传 WithRegistry 时保持安静——只有「显式传不同目标」
+// 才是需要提示的误用。
+func TestInit_WithRegistry_SameOrOmittedLaterCallQuiet(t *testing.T) {
+	resetInitState(t)
+	custom := prom.NewRegistry()
+	Init("quiet-reg-svc", WithRegistry(custom))
+
+	_, drain := captureStderr(t)
+	Init("quiet-reg-svc", WithRegistry(custom))
+	Init("quiet-reg-svc") // 未传 WithRegistry：沿用既有目标，不算冲突
+	for _, line := range drain() {
+		if strings.Contains(line, "WARN") {
+			t.Fatalf("同目标/未传 WithRegistry 的重复调用不应打 WARN，got %q", line)
+		}
+	}
+	assertBuildInfoService(t, custom, "quiet-reg-svc")
 }
 
 // TestInit_WithRegistry_NilFallsBackToGlobal #215：nil 参数 = 显式回退包级

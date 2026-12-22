@@ -23,8 +23,8 @@
 
 | 包 | 级别 | since | 说明 |
 |---|---|---|---|
-| `.`（根包） | Stable | v0.1.0 | Registry / BuildInfo / StartTimeSeconds / Init / InitService / RegisterReuse |
-| `resilience` | Stable | v0.6.0 | 弹性指标族 + 类型化 CircuitState + 跨机转换桥（v0.6.0 起五个打点入口的 caller 为显式 string 尾参；承诺起点 v0.6.0） |
+| `.`（根包） | Stable | v0.7.0 | Registry / BuildInfo / StartTimeSeconds / Init / InitService / RegisterReuse（v0.7.0 后续 Init 传不同 WithRegistry 打 WARN，签名不变） |
+| `resilience` | Stable | v0.7.0 | 弹性指标族 + 类型化 CircuitState + 跨机转换桥（v0.6.0 起五个打点入口的 caller 为显式 string 尾参；v0.7.0 非法枚举 String() 归 "invalid" 不再伪装 "open"；承诺起点 v0.7.0） |
 | `internal/register` | Experimental | v0.4.3 | 模块内注册复用骨架，Go internal 规则挡住外部引用 |
 | `internal/warn` | Experimental | v0.3.0 | 模块内降级告警出口，Go internal 规则挡住外部引用 |
 
@@ -40,9 +40,10 @@ Stable 承诺覆盖：导出符号的存在性、签名、文档化的可观测�
 
 - **Stable ⇒ 承诺起点**＝该包当前级别承诺自哪一版起生效＝**最后一次 breaking
   的下一发布版**（**不是**首发布版本/历史锚点）。本仓 `resilience` 的 since 是
-  **v0.6.0**（最后 BREAKING v0.6.0「移除 caller ...string 可选尾参兼容形态」），
-  不是首现版 v0.1.0；根包 `.` 历史零 breaking，since v0.1.0 既是首现版也是
-  承诺起点。
+  **v0.7.0**（最后 BREAKING v0.6.0「移除 caller ...string 可选尾参兼容形态」的
+  下一发布版，v0.7.0 含非法枚举 String() 归 "invalid" 的语义收敛），不是首现版
+  v0.1.0；根包 `.` 历史零 breaking，v0.7.0 起同步深修（WithRegistry 不一致
+  WARN，签名不变），since 随发版火车对齐 v0.7.0。
 - **Experimental ⇒ 首现 tag**＝包文件首次出现的已发布 tag。Experimental 不作
   兼容承诺，`since` 记的只是「从哪一版起存在」，没有「承诺窗口」可谈；本仓
   `internal/register` v0.4.3、`internal/warn` v0.3.0 属此档。

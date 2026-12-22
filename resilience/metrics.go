@@ -88,16 +88,17 @@ const (
 // String 返回该状态写入 Prometheus label 的标签值。
 //
 // 合法取值（三个枚举常量）映射 closed / half_open / open。非法取值（未受
-// 构造约束的强转，如 CircuitState(99)）不静默归 "closed"——closed 是
-// 「健康」标签，把非法值伪装成它正是 #39 要消灭、#66 复发的「指标说谎」；
-// 标签归 "open"（宁可假警报，不谎报健康）。
+// 构造约束的强转，如 CircuitState(99)）**不再兜底成 "open"**（此前把非法
+// 值伪装成 open 同样让指标说谎：标签看起来是合法状态，告警/看板无法分辨
+// 「真的 open」与「枚举错传」），改为返回 "invalid"——非法状态在抓取面上
+// 显式可见，不会被误读为三个合法档位之一。
 //
-// 本方法为**纯函数**（#104）：不再打印 stderr 告警。Stringer 会被 %v、
+// 本方法为**纯函数**（#104）：不打印 stderr 告警。Stringer 会被 %v、
 // panic dump、pprof 标签、调试器间接调用——String 里做 I/O 副作用，消费方
 // 循环传非法态时告警逐事件刷屏且无法关闭。fail-loud 告警收敛到**显式转换/
 // 打点入口**：CircuitStateFromIntChecked / ObserveBreakerStateTyped /
 // ObserveTransitionTyped（打点入口对非法值 WARN；迁移入口另拒绝本次计数，
-// 不把本方法的 "open" 兜底写进迁移矩阵标签，#139）。需要 error 的判定走
+// 不把 "invalid" 写进迁移矩阵标签，#139）。需要 error 的判定走
 // BreakerValue / CircuitStateFromIntChecked（非法值返回 ErrInvalidState）。
 func (s CircuitState) String() string {
 	switch s {
@@ -108,7 +109,20 @@ func (s CircuitState) String() string {
 	case CircuitStateOpen:
 		return "open"
 	default:
-		return "open"
+		return "invalid"
+	}
+}
+
+// validateCircuitState 校验类型化状态是否落在合法枚举域（closed/half_open/
+// open）。内部统一校验单源：CircuitStateFromIntChecked / BreakerValue /
+// ObserveBreakerStateTyped / ObserveTransitionTyped 共用，取代原先
+// typed→int→typed 的往返校验；导出 API 不变。
+func validateCircuitState(s CircuitState) error {
+	switch s {
+	case CircuitStateClosed, CircuitStateHalfOpen, CircuitStateOpen:
+		return nil
+	default:
+		return fmt.Errorf("%w：CircuitState 取值 %d（合法域 0/1/2）", ErrInvalidState, int(s))
 	}
 }
 
@@ -123,16 +137,11 @@ func (s CircuitState) String() string {
 // StateName、ObserveBreakerState、ObserveTransition 已于 v0.4.0 删除——
 // kitex/httpx/nns-endpoint 等 org 内消费方已同批迁移 Typed 形态。）
 func CircuitStateFromIntChecked(state int) (CircuitState, error) {
-	switch state {
-	case int(CircuitStateClosed):
-		return CircuitStateClosed, nil
-	case int(CircuitStateHalfOpen):
-		return CircuitStateHalfOpen, nil
-	case int(CircuitStateOpen):
-		return CircuitStateOpen, nil
-	default:
+	s := CircuitState(state)
+	if err := validateCircuitState(s); err != nil {
 		return 0, fmt.Errorf("%w：gobreaker 序状态数值 %d（合法域 0/1/2）", ErrInvalidState, state)
 	}
+	return s, nil
 }
 
 // DefaultLabelLimit 单 collector family 的标签组合（child）数缺省上限（#105）。
@@ -327,8 +336,8 @@ func (m *Metrics) InitService(service, kind, caller string) {
 // 非法值降级为 fail-loud：stderr WARN 可观测 + gauge 归 2（=
 // CircuitStateOpen，宁可假警报，不谎报健康，#69）。
 func (m *Metrics) ObserveBreakerStateTyped(service, kind string, state CircuitState, caller string) {
-	cs, err := CircuitStateFromIntChecked(int(state))
-	if err != nil {
+	cs := state
+	if err := validateCircuitState(state); err != nil {
 		warn.Warnf("ObserveBreakerStateTyped 收到非法状态值 %d，gauge 按 open 兜底（fail-loud，#69）：%v",
 			int(state), err)
 		cs = CircuitStateOpen
@@ -344,18 +353,18 @@ func (m *Metrics) ObserveBreakerStateTyped(service, kind string, state CircuitSt
 // 状态以类型化 CircuitState 传入：标签值由枚举决定，调用方无需（也不应）
 // 自己拼字符串或裸传 int——数值错位在编译期即被消费侧的钉子挡住。
 //
-// 两端先各过 CircuitStateFromIntChecked，与 gauge 同一校验口径（#139）：
+// 两端先各过 validateCircuitState，与 gauge 同一校验口径（#139）：
 // 任一端非法 ⇒ **拒绝本次迁移计数**并打 WARN——不把非法值经 String() 的
-// "open" 兜底写进 from/to 标签，那会往迁移矩阵记一次从未发生的 open→X
-// 迁移（指标说谎，#39/#66 同族）；当前状态 gauge 照常刷新（非法 to 由
+// "invalid" 写进 from/to 标签，那会往迁移矩阵记一次从未发生的迁移
+// （指标说谎，#39/#66 同族）；当前状态 gauge 照常刷新（非法 to 由
 // ObserveBreakerStateTyped 按既有口径 WARN + 归 open，两条 WARN 各说各的
 // 事实：计数被拒 / gauge 兜底）。from/to 标签与 gauge 数值永远出自同一
 // 校验口径，不再「一个方法两套处置」。
 //
 // 时序与历史入口保持一致：先校验，再写 counter，最后刷 gauge。
 func (m *Metrics) ObserveTransitionTyped(service, kind string, from, to CircuitState, caller string) {
-	_, errFrom := CircuitStateFromIntChecked(int(from))
-	_, errTo := CircuitStateFromIntChecked(int(to))
+	errFrom := validateCircuitState(from)
+	errTo := validateCircuitState(to)
 	if err := errors.Join(errFrom, errTo); err != nil {
 		warn.Warnf("ObserveTransitionTyped 收到非法状态端点（from=%d, to=%d），拒绝本次迁移计数"+
 			"——不兜底写成 open 污染迁移矩阵（fail-loud，#139）：%v",
