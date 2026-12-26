@@ -31,8 +31,10 @@ package resilience
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
+	"weak"
 
 	"github.com/oekit/metrics"
 	"github.com/oekit/metrics/internal/register"
@@ -221,14 +223,67 @@ func (g *cardinalityGuard) has(family string, labels ...string) bool {
 	return ok
 }
 
-// sharedGuards 以共享 collector 实例指针为键（registerReuse 保证同
-// registry+namespace 返回同一组 collector；collector 复用即 series 共享，
-// 二者天然同生命周期，也无需依赖 Registerer 的可比性）。同一 registry+
+// sharedGuards 以共享 collector 的**弱引用**为键（#231）：registerReuse 保证
+// 同 registry+namespace 返回同一组 collector；collector 复用即 series 共享，
+// 二者天然同生命周期，也无需依赖 Registerer 的可比性。同一 registry+
 // namespace 的多个 Metrics 实例经任意共享 collector 找回同一 guard。
+//
+// 键不是强引用：此前以 collector 实例指针直接作 map 键，表只增不删——每个
+// 新建 registry+namespace 的 4 个 collector 永久驻留并连带钉住 registry 整棵
+// 对象图。现在键是 weak.Pointer，collector 可回收时 runtime.AddCleanup 删掉
+// 对应键；全部键删完后 guard 也随之可回收，map 回到基线大小。
 var (
 	sharedGuardsMu sync.Mutex
 	sharedGuards   = make(map[any]*cardinalityGuard)
 )
+
+// sharedGuardKeyLocked 返回 collector 的弱引用键（调用方须持有 sharedGuardsMu）。
+// 仅支持本文件登记进共享表的 collector 具体类型（GaugeVec/CounterVec）；
+// 新增 family 类型时须在此补齐（未支持类型 fail-fast panic，避免静默失去共享）。
+func sharedGuardKeyLocked(c any) any {
+	switch v := c.(type) {
+	case *prom.GaugeVec:
+		if v == nil {
+			return nil
+		}
+		return weak.Make(v)
+	case *prom.CounterVec:
+		if v == nil {
+			return nil
+		}
+		return weak.Make(v)
+	default:
+		panic(fmt.Sprintf("resilience: unsupported shared guard collector type %T", c))
+	}
+}
+
+// deleteSharedGuardKey 是 runtime.AddCleanup 的回调：collector 被回收后删掉
+// 其弱引用键（键是弱指针，不阻止 collector 回收，也不携带 collector 引用）。
+func deleteSharedGuardKey(key any) {
+	sharedGuardsMu.Lock()
+	delete(sharedGuards, key)
+	sharedGuardsMu.Unlock()
+}
+
+// bindSharedGuardLocked 把 guard 绑定到 collector 的弱引用键；首次绑定该
+// collector 时挂回收钩子（重复 NewMetrics 不重复挂载）。
+func bindSharedGuardLocked(c any, g *cardinalityGuard) {
+	key := sharedGuardKeyLocked(c)
+	if key == nil {
+		return
+	}
+	if _, exists := sharedGuards[key]; exists {
+		sharedGuards[key] = g
+		return
+	}
+	sharedGuards[key] = g
+	switch v := c.(type) {
+	case *prom.GaugeVec:
+		runtime.AddCleanup(v, deleteSharedGuardKey, key)
+	case *prom.CounterVec:
+		runtime.AddCleanup(v, deleteSharedGuardKey, key)
+	}
+}
 
 // sharedCardinalityGuard 返回绑定到共享 collector 的进程级基数守卫：同一
 // registry+namespace 多次 NewMetrics 拿到同一 guard（seen/limit 同一份）——
@@ -241,16 +296,20 @@ func sharedCardinalityGuard(limit int, collectors ...any) *cardinalityGuard {
 	sharedGuardsMu.Lock()
 	defer sharedGuardsMu.Unlock()
 	for _, c := range collectors {
-		if g, ok := sharedGuards[c]; ok {
+		key := sharedGuardKeyLocked(c)
+		if key == nil {
+			continue
+		}
+		if g, ok := sharedGuards[key]; ok {
 			for _, other := range collectors {
-				sharedGuards[other] = g
+				bindSharedGuardLocked(other, g)
 			}
 			return g
 		}
 	}
 	g := newCardinalityGuard(limit)
 	for _, c := range collectors {
-		sharedGuards[c] = g
+		bindSharedGuardLocked(c, g)
 	}
 	return g
 }
