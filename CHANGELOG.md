@@ -1,3 +1,9 @@
+## [v0.8.1] — 2026-12-26
+
+- sharedGuards 改 weak.Pointer + runtime.AddCleanup（#231）
+
+关联问题单：metrics#231。
+
 ## [v0.8.0] — 2026-12-23
 
 - fix: Init 并发首调合并为单一 atomic initState 快照，消除 service/registry split-brain
