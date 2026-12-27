@@ -1,3 +1,9 @@
+## [v0.8.2] — 2026-12-28
+
+- docs: 指标接入示例限定符由 hertz. 改为 github.com/oekit/hertz/metrics 子包别名（#235）
+
+关联问题单：metrics#235。
+
 ## [v0.8.1] — 2026-12-26
 
 - sharedGuards 改 weak.Pointer + runtime.AddCleanup（#231）
