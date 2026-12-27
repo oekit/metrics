@@ -2,7 +2,7 @@
 //
 // oekit 矩阵各服务共享此包，保持指标命名和标签的一致性。
 // 本包只暴露 Registry 与指标类型，不绑定任何 HTTP 框架；
-// HTTP 适配器位于 hertz.MetricsHandler / hertz.MetricsHandlerFor / hertz.InitAndRegister。
+// HTTP 适配器位于 github.com/oekit/hertz/metrics（MetricsHandler / MetricsHandlerFor / InitAndRegister）。
 //
 // # 提供的指标
 //
@@ -13,11 +13,18 @@
 //
 // 在 main.go 中：
 //
+//	import (
+//		"github.com/oekit/metrics"
+//		hmetrics "github.com/oekit/hertz/metrics" // 与 metrics 同名，须起别名
+//	)
+//
 //	metrics.Init("my-service")
 //	// Hertz 适配器：
-//	r.GET("/metrics", hertz.MetricsHandler())
+//	h.GET("/metrics", hmetrics.MetricsHandler())
+//	// 或一步到位（等价于 metrics.Init + h.GET("/metrics", hmetrics.MetricsHandler(opts...))）：
+//	hmetrics.InitAndRegister("my-service", h)
 //	// 或使用自定义 Registry（推荐与 middleware.PrometheusMetrics 共享）：
-//	r.GET("/metrics", hertz.MetricsHandlerFor(metrics.Registry))
+//	h.GET("/metrics", hmetrics.MetricsHandlerFor(metrics.Registry))
 //
 // # build.sh 改动
 //
@@ -39,13 +46,13 @@
 // DefaultRegistry 变量——读者照抄旧文档进代码即编译失败）：
 //
 //	registry := metrics.Registry
-//	// 传给 middleware.NewPrometheusMetrics 或 hertz.MetricsHandlerFor
+//	// 传给 middleware.NewPrometheusMetrics 或 hmetrics.MetricsHandlerFor
 //
 // 或自建全新 Registry（与包级 Registry 完全隔离，抓取端自行接线）：
 //
 //	reg := prometheus.NewRegistry()
 //	reg.MustRegister(collectors.NewGoCollector())
-//	// 传给 middleware.NewPrometheusMetrics(reg, ...) 或 hertz.MetricsHandlerFor(reg)
+//	// 传给 middleware.NewPrometheusMetrics(reg, ...) 或 hmetrics.MetricsHandlerFor(reg)
 //
 // 生命周期: Stable
 package metrics
