@@ -31,6 +31,7 @@ package resilience
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -353,7 +354,7 @@ type Metrics struct {
 // 构造后立即调用 InitService 显式补位（httpx 的熔断 gauge 初始化行即此
 // 义务的既有手补形态）。
 func NewMetrics(reg prom.Registerer, namespace string, opts ...MetricsOption) *Metrics {
-	if reg == nil {
+	if isNilRegisterer(reg) {
 		reg = metrics.Registry
 	}
 	if namespace == "" {
@@ -506,6 +507,22 @@ func (m *Metrics) ObserveRetry(service, kind, caller string) {
 // Registry，写它不进任何抓取面，唯一信号是那条 stderr WARN；对齐「其余
 // 错误仍 panic」的边界：Register 的其它错误依旧 panic）——与根包
 // registerTolerant 的「返回零值」不可互换，勿在收敛时抹平。
+// isNilRegisterer 判定 reg 是否为 nil（metrics#241）：接口恒等判定
+// （reg == nil）只挡无类型 nil，挡不住装了 nil 指针的接口值
+// （如 (*prom.Registry)(nil)）——typed-nil 放行后会在 registerReuse 的
+// Register 调用上裸 nil-deref panic。可 nil 的底层种类按 reflect.IsNil 同判。
+func isNilRegisterer(reg prom.Registerer) bool {
+	if reg == nil {
+		return true
+	}
+	v := reflect.ValueOf(reg)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	}
+	return false
+}
+
 func registerReuse[T prom.Collector](reg prom.Registerer, fresh T) T {
 	got, err := register.Reuse(reg, fresh, register.WithForeignFresh())
 	if err != nil {
