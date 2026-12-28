@@ -1,3 +1,9 @@
+## [v0.8.3] — 2026-12-28
+
+- resilience：NewMetrics 对 typed-nil Registerer 同判缺省回退（#241）
+
+关联问题单：metrics#241。
+
 ## [v0.8.2] — 2026-12-28
 
 - docs: 指标接入示例限定符由 hertz. 改为 github.com/oekit/hertz/metrics 子包别名（#235）
