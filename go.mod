@@ -3,7 +3,7 @@ module github.com/oekit/metrics
 go 1.26.0
 
 require (
-	github.com/oekit/core v0.25.4
+	github.com/oekit/core v0.25.5
 	github.com/prometheus/client_golang v1.25.0
 )
 
