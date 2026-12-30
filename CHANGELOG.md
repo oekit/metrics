@@ -1,3 +1,9 @@
+## [v0.8.4] — 2026-12-30
+
+- WithRegistry 的 nil 回退守卫同判 typed-nil（#246）
+
+关联问题单：metrics#246。
+
 ## [v0.8.3] — 2026-12-28
 
 - resilience：NewMetrics 对 typed-nil Registerer 同判缺省回退（#241）
