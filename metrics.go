@@ -119,7 +119,7 @@ type initConfig struct {
 
 // registry 返回生效注册目标：显式定制优先，零值回退包级 Registry。
 func (c *initConfig) registry() prometheus.Registerer {
-	if c.reg != nil {
+	if !isNilRegisterer(c.reg) {
 		return c.reg
 	}
 	return Registry
@@ -135,7 +135,7 @@ func (c *initConfig) registry() prometheus.Registerer {
 func WithRegistry(reg prometheus.Registerer) InitOption {
 	return func(c *initConfig) {
 		c.regSet = true
-		if reg != nil {
+		if !isNilRegisterer(reg) {
 			c.reg = reg
 		}
 	}
@@ -144,7 +144,7 @@ func WithRegistry(reg prometheus.Registerer) InitOption {
 // currentInitReg 返回本次进程级初始化的生效注册目标（未初始化或快照
 // 未携带注册目标时回退包级 Registry）。
 func currentInitReg() prometheus.Registerer {
-	if st := initStateV.Load(); st != nil && st.reg != nil {
+	if st := initStateV.Load(); st != nil && !isNilRegisterer(st.reg) {
 		return st.reg
 	}
 	return Registry
@@ -199,12 +199,32 @@ func Init(serviceName string, opts ...InitOption) {
 	}
 }
 
+// isNilRegisterer 判定 reg 是否为 nil（含 typed-nil，#246）：无类型 nil
+// 直接判等；指针/映射/切片/通道/函数等可 nil 种类用反射 IsNil 判定。接口
+// 恒等判定只挡无类型 nil，(*prometheus.Registry)(nil) 这类 typed-nil 会绕过
+// 守卫被安装为注册目标，Init 在 reg.Register 上 nil 解引用 panic（且经
+// sync.OnceFunc 传播，后续每次 Init 重炸同一错误）。与 resilience#241 的
+// isNilRegisterer 同口径（子包隔离不可直接复用）。
+func isNilRegisterer(reg prometheus.Registerer) bool {
+	if reg == nil {
+		return true
+	}
+	rv := reflect.ValueOf(reg)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
+
 // sameRegisterer 判定两个 Registerer 是否指向同一目标（指针/可比类型按
 // 身份，nil 与 nil 相等；动态类型不可比时保守判不等）。注册目标身份比较
 // 不能直接写 a == b：接口动态类型若含不可比字段，比较会运行期 panic。
 func sameRegisterer(a, b prometheus.Registerer) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
+	aNil, bNil := isNilRegisterer(a), isNilRegisterer(b)
+	if aNil || bNil {
+		return aNil && bNil
 	}
 	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
 	if va.Type() != vb.Type() {
@@ -228,7 +248,7 @@ func initMetrics() error {
 	var reg prometheus.Registerer = Registry
 	if st != nil {
 		service = st.service
-		if st.reg != nil {
+		if !isNilRegisterer(st.reg) {
 			reg = st.reg
 		}
 	}
